@@ -1,0 +1,5 @@
+* First-Order RC Low-Pass Filter (fc = 1 / (2*pi*1k*100n) = 1.5915 kHz)
+Vin in 0 DC 0 AC 1 PULSE(0 5 10u 10n 10n 500u 1m)
+R1 in out 1k
+C1 out 0 100n
+.end

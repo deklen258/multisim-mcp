@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "multisim": {
+      "command": "multisim-mcp",
+      "args": ["serve"],
+      "env": {
+        "MULTISIM_MCP_WORKDIR": "C:\\multisim_mcp_work"
+      }
+    },
+    "multisim-python-module": {
+      "command": "python",
+      "args": ["-m", "multisim_mcp", "serve"],
+      "env": {
+        "MULTISIM_MCP_WORKDIR": "C:\\multisim_mcp_work"
+      }
+    }
+  }
+}

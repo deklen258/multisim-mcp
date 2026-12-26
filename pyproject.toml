@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "multisim-mcp"
+version = "0.1.0"
+description = "Model Context Protocol (MCP) stdio server and 64-bit-to-32-bit COM Automation bridge for NI Multisim."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Author", email = "noreply@users.noreply.github.com" },
+]
+keywords = ["mcp", "multisim", "spice", "xspice", "eda", "circuit-simulation", "com-automation"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "ruff>=0.4"]
+
+[project.scripts]
+multisim-mcp = "multisim_mcp.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/deklen258/multisim-mcp"
+Repository = "https://github.com/deklen258/multisim-mcp"
+Issues = "https://github.com/deklen258/multisim-mcp/issues"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+multisim_mcp = ["worker/*.ps1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

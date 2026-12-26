@@ -1,0 +1,6 @@
+* Second-Order Series RLC Bandpass / Resonant Filter (f0 ~ 15.92 kHz, Q ~ 10)
+Vin in 0 DC 0 AC 1 PULSE(0 1 1u 1n 1n 200u 500u)
+L1 in n1 1m
+C1 n1 out 100n
+R1 out 0 10
+.end
