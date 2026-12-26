@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from multisim_mcp.client import MultisimMcpClient
-from multisim_mcp.server import MultisimMcpServer, TOOLS, sanitize_case_name
+from multisim_mcp.server import TOOLS, MultisimMcpServer, sanitize_case_name
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -69,7 +69,7 @@ class MockComWorker:
             return {"connected": False}
         if method == "run_command_file":
             cmd_text = Path(p["command_file"]).read_text(encoding="utf-8")
-            raw_line = [ln for ln in cmd_text.splitlines() if ln.startswith("write ")][0]
+            raw_line = next(ln for ln in cmd_text.splitlines() if ln.startswith("write "))
             raw_dest = Path(raw_line[len("write ") :].strip())
             if self.raw_override_text is not None:
                 raw_dest.write_text(self.raw_override_text, encoding="utf-8")

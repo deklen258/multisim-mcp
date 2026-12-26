@@ -200,9 +200,8 @@ Values:
 
         # Invalid complex_format
         ds = parse_ascii_raw(FIXTURES / "sample_ac_complex.raw")
-        with tempfile.TemporaryDirectory() as td:
-            with self.assertRaises(ValueError):
-                write_csv(ds, Path(td) / "bad.csv", complex_format="invalid")
+        with tempfile.TemporaryDirectory() as td, self.assertRaises(ValueError):
+            write_csv(ds, Path(td) / "bad.csv", complex_format="invalid")
 
 
 if __name__ == "__main__":

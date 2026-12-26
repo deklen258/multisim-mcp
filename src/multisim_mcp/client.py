@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import os
 import queue
@@ -45,7 +46,7 @@ class MultisimMcpClient:
         config_path: str | Path,
         server_name: str = "multisim",
         timeout: float = 180.0,
-    ) -> "MultisimMcpClient":
+    ) -> MultisimMcpClient:
         """Instantiate a client from a standard ``mcp_config.json`` file."""
         cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
         servers = cfg.get("mcpServers") or {}
@@ -55,11 +56,11 @@ class MultisimMcpClient:
         cmd = [str(srv["command"]), *[str(a) for a in (srv.get("args") or [])]]
         return cls(command=cmd, env=srv.get("env") or {}, timeout=timeout)
 
-    def __enter__(self) -> "MultisimMcpClient":
+    def __enter__(self) -> MultisimMcpClient:
         self.start()
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         self.close()
 
     def _drain_stdout(self, proc: subprocess.Popen[str], q: queue.Queue[tuple[str, Any]]) -> None:
@@ -276,19 +277,15 @@ class MultisimMcpClient:
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.close()
             proc.wait(timeout=10.0)
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             try:
                 proc.terminate()
                 proc.wait(timeout=3.0)
-            except Exception:
-                try:
+            except (OSError, subprocess.SubprocessError):
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
                     proc.kill()
                     proc.wait(timeout=2.0)
-                except Exception:
-                    pass
         for stream in (proc.stdout, proc.stderr):
-            try:
+            with contextlib.suppress(OSError):
                 if stream is not None and not stream.closed:
                     stream.close()
-            except OSError:
-                pass

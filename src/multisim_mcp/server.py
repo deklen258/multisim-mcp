@@ -280,7 +280,7 @@ class MultisimMcpServer:
 
     def handle_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(args, dict):
-            raise ValueError("Tool arguments must be a JSON object.")
+            raise ValueError("Tool arguments must be a JSON object.")  # noqa: TRY004
         if name not in _TOOL_ALLOWED_ARGS:
             raise ValueError(f"Unknown tool: {name}")
         extra_keys = sorted(set(args.keys()) - _TOOL_ALLOWED_ARGS[name])
@@ -383,7 +383,7 @@ class MultisimMcpServer:
 
         timeout_raw = args.get("timeout", 120.0)
         if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, (int, float)):
-            raise ValueError("'timeout' must be a positive number.")
+            raise ValueError("'timeout' must be a positive number.")  # noqa: TRY004
         timeout = float(timeout_raw)
         if not math.isfinite(timeout) or timeout <= 0.0:
             raise ValueError("'timeout' must be a positive finite number.")
@@ -577,7 +577,7 @@ class MultisimMcpServer:
                 }
 
             return {"jsonrpc": "2.0", "id": msg_id, "result": result}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             if method == "tools/call":
                 return {
                     "jsonrpc": "2.0",

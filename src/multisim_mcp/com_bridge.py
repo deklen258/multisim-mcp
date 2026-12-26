@@ -11,6 +11,7 @@ per-request timeouts with automatic stuck-worker recovery.
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import os
 import queue
@@ -57,10 +58,10 @@ class ComWorkerBridge:
         self._lock = threading.Lock()
         self._req_counter = 0
 
-    def __enter__(self) -> "ComWorkerBridge":
+    def __enter__(self) -> ComWorkerBridge:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         self.close()
 
     def _build_command(self) -> list[str]:
@@ -120,27 +121,21 @@ class ComWorkerBridge:
         self._proc = None
         if proc is None:
             return
-        try:
+        with contextlib.suppress(OSError):
             if proc.stdin and not proc.stdin.closed:
                 proc.stdin.close()
-        except OSError:
-            pass
         if proc.poll() is None:
             try:
                 proc.terminate()
                 proc.wait(timeout=3.0)
-            except Exception:
-                try:
+            except (OSError, subprocess.SubprocessError):
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
                     proc.kill()
                     proc.wait(timeout=2.0)
-                except Exception:
-                    pass
         for stream in (proc.stdout, proc.stderr):
-            try:
+            with contextlib.suppress(OSError):
                 if stream is not None and not stream.closed:
                     stream.close()
-            except OSError:
-                pass
 
     def _ensure_started(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
@@ -261,8 +256,6 @@ class ComWorkerBridge:
         with self._lock:
             proc = self._proc
             if proc is not None and proc.poll() is None:
-                try:
+                with contextlib.suppress(ComBridgeError, OSError, subprocess.SubprocessError):
                     self._send_and_wait_locked(proc, "shutdown", {}, call_timeout=3.0)
-                except Exception:
-                    pass
             self._reset_process()

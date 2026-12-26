@@ -11,9 +11,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .com_bridge import ComWorkerBridge, DEFAULT_PS32_EXE, DEFAULT_WORKER_SCRIPT
+from .com_bridge import DEFAULT_PS32_EXE, DEFAULT_WORKER_SCRIPT, ComWorkerBridge
 from .raw_parser import RawParseError, parse_ascii_raw, summarize_dataset, write_csv
-from .server import MultisimMcpServer, SERVER_VERSION, _is_ascii_no_spaces, resolve_default_workdir
+from .server import (
+    SERVER_VERSION,
+    MultisimMcpServer,
+    _is_ascii_no_spaces,
+    resolve_default_workdir,
+)
 
 
 def _check_multisim_com_registry() -> bool | None:
@@ -59,7 +64,7 @@ def run_doctor(*, probe_com: bool = False, workdir: str | None = None) -> dict[s
         try:
             with ComWorkerBridge(powershell_exe=ps32_path) as bridge:
                 report["com_probe"] = {"ok": True, "status": bridge.call("status", timeout=30.0)}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             report["com_probe"] = {"ok": False, "error": str(exc)}
 
     return report

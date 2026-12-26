@@ -49,3 +49,7 @@ multisim_mcp = ["worker/*.ps1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+# typing.Self requires Python 3.11+ or typing_extensions, and multisim-mcp stays zero-dep on 3.10+.
+ignore = ["PYI034"]

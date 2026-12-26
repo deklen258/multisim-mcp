@@ -48,9 +48,8 @@ class TestCli(unittest.TestCase):
             "com_probe": {"ok": False, "error": "Simulated COM failure"},
         }
         buf = io.StringIO()
-        with patch("multisim_mcp.cli.run_doctor", return_value=fake_report):
-            with redirect_stdout(buf):
-                rc = main(["doctor", "--probe-com", "--json"])
+        with patch("multisim_mcp.cli.run_doctor", return_value=fake_report), redirect_stdout(buf):
+            rc = main(["doctor", "--probe-com", "--json"])
         self.assertEqual(rc, 1)
 
     def test_parse_raw_cli_exports_csv_and_json(self) -> None:
