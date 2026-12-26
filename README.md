@@ -5,9 +5,12 @@
 **面向 AI Agent 的 NI Multisim 开源 MCP 服务器（64 位 Python ↔ 32 位 PowerShell COM 桥接）**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Unofficial Community](https://img.shields.io/badge/Status-Unofficial%20Community%20Project-yellow.svg)](#)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![MCP Spec](https://img.shields.io/badge/MCP-2024--11--05%20%7C%202025--03--26-purple.svg)](#mcp-tools--工具一览)
 [![Zero Dependencies](https://img.shields.io/badge/Runtime%20Deps-Zero%20(Stdlib)-brightgreen.svg)](pyproject.toml)
+
+> **Unofficial / Community Project（非官方社区开源实现）**：`multisim-mcp` is an independent, community-built, zero-dependency **64-bit-to-32-bit COM Automation bridge** for NI Multisim (no 32-bit Python runtime or `pywin32` required). It is not affiliated with, endorsed by, or officially supported by National Instruments / Emerson.
 
 `multisim-mcp` connects AI coding agents (**Claude Desktop, Claude Code, Cursor, Codex, Antigravity**, or custom Python scripts) directly to a locally installed **NI Multisim (14.x)** instance via the standard **MCP JSON-RPC 2.0 stdio protocol**.
 
@@ -113,6 +116,18 @@ multisim-mcp doctor --json
 
 # Offline convert an ASCII .raw file (real or complex AC) to CSV + summary
 multisim-mcp parse-raw path/to/result.raw --csv waveforms.csv --complex-format mag_phase
+```
+
+---
+
+## Declarative Regression with `analog-spec-bench` / 与 `analog-spec-bench` 联动
+
+`multisim-mcp` integrates natively as a simulation backend for [`analog-spec-bench`](https://github.com/deklen258/analog-spec-bench), turning NI Multisim into a declarative specification verification engine (automated AC/transient/DC metric extraction, pass/fail margins, Markdown/JSON/JUnit CI reports, and plots):
+
+```bash
+pip install -e ./multisim-mcp
+pip install -e ./analog-spec-bench
+asb run analog-spec-bench/examples/rc_filter_bench/bench.yaml --backend multisim --case rc_ac --case rc_step --case rc_dc --out-dir reports/rc_multisim
 ```
 
 ---
