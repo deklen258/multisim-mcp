@@ -16,6 +16,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +179,64 @@ class ComWorkerBridge:
         t_err.start()
         return proc
 
+    def _send_and_wait_locked(
+        self,
+        proc: subprocess.Popen[str],
+        method: str,
+        params_dict: dict[str, Any],
+        call_timeout: float,
+    ) -> dict[str, Any]:
+        assert proc.stdin is not None
+        self._req_counter += 1
+        req_id = self._req_counter
+        payload = {"id": req_id, "method": method, "params": params_dict}
+        try:
+            proc.stdin.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
+            proc.stdin.flush()
+        except OSError as exc:
+            stderr_tail = "\n".join(self._stderr_lines)
+            self._reset_process()
+            raise ComWorkerCrashedError(
+                f"Failed writing to 32-bit Multisim COM worker ({exc}). stderr:\n{stderr_tail}"
+            ) from exc
+
+        deadline = time.monotonic() + call_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                stderr_tail = "\n".join(self._stderr_lines)
+                self._reset_process()
+                raise ComWorkerTimeoutError(
+                    f"32-bit Multisim COM worker timed out after {call_timeout:.1f}s "
+                    f"waiting for {method!r}. Worker was terminated.\nstderr:\n{stderr_tail}"
+                )
+            try:
+                kind, item = self._resp_queue.get(timeout=remaining)
+            except queue.Empty as exc:
+                stderr_tail = "\n".join(self._stderr_lines)
+                self._reset_process()
+                raise ComWorkerTimeoutError(
+                    f"32-bit Multisim COM worker timed out after {call_timeout:.1f}s "
+                    f"waiting for {method!r}. Worker was terminated.\nstderr:\n{stderr_tail}"
+                ) from exc
+
+            if kind == "eof":
+                stderr_tail = "\n".join(self._stderr_lines)
+                self._reset_process()
+                raise ComWorkerCrashedError(
+                    f"32-bit Multisim COM worker exited unexpectedly while running {method!r}. "
+                    f"stderr:\n{stderr_tail}"
+                )
+
+            resp = item
+            if not isinstance(resp, dict):
+                continue
+            if resp.get("id") == req_id:
+                if not resp.get("ok"):
+                    raise ComBridgeError(resp.get("error") or "Unknown Multisim COM error")
+                result = resp.get("result")
+                return result if isinstance(result, dict) else {"value": result}
+
     def call(
         self,
         method: str,
@@ -189,60 +248,21 @@ class ComWorkerBridge:
         if timeout is not None:
             call_timeout = float(timeout)
         elif "timeout" in params_dict and params_dict["timeout"] is not None:
-            call_timeout = max(self.default_timeout, float(params_dict["timeout"]) + 30.0)
+            call_timeout = float(params_dict["timeout"]) + 30.0
         else:
             call_timeout = self.default_timeout
 
         with self._lock:
             proc = self._ensure_started()
-            assert proc.stdin is not None
-            self._req_counter += 1
-            req_id = self._req_counter
-            payload = {"id": req_id, "method": method, "params": params_dict}
-            try:
-                proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                proc.stdin.flush()
-            except OSError as exc:
-                stderr_tail = "\n".join(self._stderr_lines)
-                self._reset_process()
-                raise ComWorkerCrashedError(
-                    f"Failed writing to 32-bit Multisim COM worker ({exc}). stderr:\n{stderr_tail}"
-                ) from exc
-
-            while True:
-                try:
-                    kind, item = self._resp_queue.get(timeout=call_timeout)
-                except queue.Empty as exc:
-                    stderr_tail = "\n".join(self._stderr_lines)
-                    self._reset_process()
-                    raise ComWorkerTimeoutError(
-                        f"32-bit Multisim COM worker timed out after {call_timeout:.1f}s "
-                        f"waiting for {method!r}. Worker was terminated.\nstderr:\n{stderr_tail}"
-                    ) from exc
-
-                if kind == "eof":
-                    stderr_tail = "\n".join(self._stderr_lines)
-                    self._reset_process()
-                    raise ComWorkerCrashedError(
-                        f"32-bit Multisim COM worker exited unexpectedly while running {method!r}. "
-                        f"stderr:\n{stderr_tail}"
-                    )
-
-                resp = item
-                if not isinstance(resp, dict):
-                    continue
-                if resp.get("id") == req_id:
-                    if not resp.get("ok"):
-                        raise ComBridgeError(resp.get("error") or "Unknown Multisim COM error")
-                    result = resp.get("result")
-                    return result if isinstance(result, dict) else {"value": result}
+            return self._send_and_wait_locked(proc, method, params_dict, call_timeout)
 
     def close(self) -> None:
-        """Gracefully shut down the persistent worker process."""
-        if self._proc is not None and self._proc.poll() is None:
-            try:
-                self.call("shutdown", timeout=3.0)
-            except Exception:
-                pass
+        """Gracefully shut down the persistent worker process without respawning a dead worker."""
         with self._lock:
+            proc = self._proc
+            if proc is not None and proc.poll() is None:
+                try:
+                    self._send_and_wait_locked(proc, "shutdown", {}, call_timeout=3.0)
+                except Exception:
+                    pass
             self._reset_process()

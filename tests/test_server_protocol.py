@@ -107,9 +107,12 @@ class TestServerProtocol(unittest.TestCase):
             assert init_resp is not None
             self.assertEqual(init_resp["result"]["protocolVersion"], "2025-03-26")
 
-            # Notification produces None
+            # Notification (with or without 'notifications/' prefix, any message without 'id') produces None
             self.assertIsNone(
                 server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+            )
+            self.assertIsNone(
+                server.handle_message({"jsonrpc": "2.0", "method": "initialized", "params": {}})
             )
 
             # Ping
@@ -166,7 +169,11 @@ class TestServerProtocol(unittest.TestCase):
             rlc = server.handle_tool_call("multisim_set_rlc", {"component": "R1", "value": 4700.0})
             self.assertEqual(rlc["value"], 4700.0)
 
-            # Validation rejections
+            # Validation rejections (including schema additionalProperties: False enforcement)
+            with self.assertRaisesRegex(ValueError, "Unexpected argument"):
+                server.handle_tool_call("multisim_status", {"unexpected": True})
+            with self.assertRaisesRegex(ValueError, "Unexpected argument"):
+                server.handle_tool_call("multisim_parse_raw", {"raw_path": "a.raw", "csv_path": "typo.csv"})
             with self.assertRaises(ValueError):
                 server.handle_tool_call("multisim_set_rlc", {"component": "R1", "value": -10.0})
             with self.assertRaises(ValueError):
@@ -186,7 +193,7 @@ class TestServerProtocol(unittest.TestCase):
                     },
                 )
 
-            # Full run_spice (complex AC) with all optional artifact outputs
+            # Full run_spice (complex AC) with leading-dot command normalization & optional artifacts
             out_csv = td_path / "out" / "ac.csv"
             out_cir = td_path / "out" / "ac.cir"
             out_log = td_path / "out" / "ac.log"
@@ -196,7 +203,7 @@ class TestServerProtocol(unittest.TestCase):
                 {
                     "case_name": "rc_ac",
                     "netlist": "* RC\nVin in 0 DC 0 AC 1\nR1 in out 1k\nC1 out 0 100n\n.end",
-                    "analysis_cmd": "ac dec 20 10 100k",
+                    "analysis_cmd": ".ac dec 20 10 100k",
                     "output_csv": str(out_csv),
                     "output_cir": str(out_cir),
                     "output_log": str(out_log),
@@ -204,6 +211,8 @@ class TestServerProtocol(unittest.TestCase):
                     "complex_csv_format": "mag_phase",
                 },
             )
+            run_txt = (Path(sim["work_dir"]) / "run.txt").read_text(encoding="utf-8")
+            self.assertIn("\nac dec 20 10 100k\n", run_txt)
             self.assertTrue(sim["is_complex"])
             self.assertEqual(sim["n_points"], 3)
             self.assertTrue(out_csv.is_file())
@@ -245,7 +254,7 @@ class TestServerProtocol(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Unknown tool"):
                     client.call_tool("nonexistent_tool", {})
 
-            # Test loading client from an mcp_config.json file
+            # Test loading client from an mcp_config.json file (including null args handling)
             cfg_path = Path(td) / "mcp_config.json"
             cfg_path.write_text(
                 json.dumps(
@@ -255,12 +264,18 @@ class TestServerProtocol(unittest.TestCase):
                                 "command": sys.executable,
                                 "args": ["-m", "multisim_mcp", "serve", "--workdir", td],
                                 "env": {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
-                            }
+                            },
+                            "null_args_srv": {
+                                "command": sys.executable,
+                                "args": None,
+                            },
                         }
                     }
                 ),
                 encoding="utf-8",
             )
+            null_client = MultisimMcpClient.from_mcp_config(cfg_path, server_name="null_args_srv")
+            self.assertEqual(null_client.command, [sys.executable])
             with MultisimMcpClient.from_mcp_config(cfg_path, server_name="multisim", timeout=15.0) as client2:
                 ac_res = client2.parse_raw(FIXTURES / "sample_ac_complex.raw")
                 self.assertTrue(ac_res["is_complex"])

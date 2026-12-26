@@ -59,12 +59,39 @@ class RawDataset:
         return [v.column_key for v in self.variables]
 
 
+_SPICE_VAR_ATTR_PREFIXES = ("grid=", "plot=", "dims=", "color=", "min=", "max=", "scale=")
+
+
+def _strip_spice_var_attrs(tokens: list[str]) -> list[str]:
+    """Strip trailing SPICE3/Nutmeg variable attributes such as ``grid=3``."""
+    end = len(tokens)
+    while end > 0:
+        tok_low = tokens[end - 1].lower()
+        if any(tok_low.startswith(pref) for pref in _SPICE_VAR_ATTR_PREFIXES):
+            end -= 1
+        else:
+            break
+    return tokens[:end]
+
+
+def _parse_real_number(token: str) -> float:
+    s = token.strip()
+    low = s.lower()
+    if low in ("1.#qnan", "-1.#qnan", "1.#ind", "-1.#ind", "-1.#ind00", "nan", "+nan", "-nan"):
+        return math.nan
+    if low in ("1.#inf", "+1.#inf", "inf", "+inf", "infinity", "+infinity"):
+        return math.inf
+    if low in ("-1.#inf", "-inf", "-infinity"):
+        return -math.inf
+    return float(s)
+
+
 def _parse_scalar_token(token: str, expect_complex: bool) -> float | complex:
     cleaned = token.strip()
     if "," in cleaned:
         re_s, im_s = cleaned.split(",", 1)
-        return complex(float(re_s.strip()), float(im_s.strip()))
-    val = float(cleaned)
+        return complex(_parse_real_number(re_s), _parse_real_number(im_s))
+    val = _parse_real_number(cleaned)
     return complex(val, 0.0) if expect_complex else val
 
 
@@ -106,10 +133,12 @@ def parse_ascii_raw_text(text: str, source: str = "<string>") -> RawDataset:
                 ) from exc
 
             if len(parts) >= 4:
-                # NI Multisim format: <index> <col_id> <type> <signal name (may contain spaces)>
+                # NI Multisim 4-column format: <index> <col_id> <type> <signal name...> [grid=3 ...]
+                # vs SPICE3 3-column format with trailing attributes: <index> <name> <type> grid=3
                 col_id = parts[1]
                 var_type = parts[2]
-                name = " ".join(parts[3:])
+                name_tokens = _strip_spice_var_attrs(parts[3:])
+                name = " ".join(name_tokens) if name_tokens else parts[1]
             else:
                 # Standard SPICE3 format: <index> <name> <type>
                 col_id = parts[1]
@@ -241,6 +270,10 @@ def _is_purely_real_axis(var: RawVariable, values: list[complex]) -> bool:
     return var.index == 0 and all(v.imag == 0.0 for v in values)
 
 
+def _json_safe_float(value: float) -> float | None:
+    return value if math.isfinite(value) else None
+
+
 def _safe_db20(magnitude: float) -> float | None:
     if magnitude <= 0.0 or not math.isfinite(magnitude):
         return None
@@ -248,7 +281,7 @@ def _safe_db20(magnitude: float) -> float | None:
 
 
 def summarize_dataset(dataset: RawDataset) -> dict[str, dict[str, float | None]]:
-    """Compute JSON-safe summary statistics for every variable in a dataset."""
+    """Compute strictly RFC 8259 JSON-safe summary statistics for every variable."""
     stats: dict[str, dict[str, float | None]] = {}
     for var in dataset.variables:
         col = dataset.columns[var.column_key]
@@ -259,38 +292,51 @@ def summarize_dataset(dataset: RawDataset) -> dict[str, dict[str, float | None]]
             cvals = [v if isinstance(v, complex) else complex(v, 0.0) for v in col]
             if _is_purely_real_axis(var, cvals):
                 reals = [v.real for v in cvals]
+                finite_reals = [x for x in reals if math.isfinite(x)]
                 stats[var.column_key] = {
-                    "min": min(reals),
-                    "max": max(reals),
-                    "first": reals[0],
-                    "last": reals[-1],
+                    "min": min(finite_reals) if finite_reals else None,
+                    "max": max(finite_reals) if finite_reals else None,
+                    "first": _json_safe_float(reals[0]),
+                    "last": _json_safe_float(reals[-1]),
                 }
             else:
                 mags = [abs(v) for v in cvals]
-                mag_min = min(mags)
-                mag_max = max(mags)
+                finite_mags = [m for m in mags if math.isfinite(m)]
+                mag_min = min(finite_mags) if finite_mags else None
+                mag_max = max(finite_mags) if finite_mags else None
+                ph_first = math.degrees(cmath.phase(cvals[0])) if (math.isfinite(cvals[0].real) and math.isfinite(cvals[0].imag)) else math.nan
+                ph_last = math.degrees(cmath.phase(cvals[-1])) if (math.isfinite(cvals[-1].real) and math.isfinite(cvals[-1].imag)) else math.nan
                 stats[var.column_key] = {
                     "mag_min": mag_min,
                     "mag_max": mag_max,
-                    "mag_first": mags[0],
-                    "mag_last": mags[-1],
-                    "mag_db_min": _safe_db20(mag_min),
-                    "mag_db_max": _safe_db20(mag_max),
-                    "phase_deg_first": math.degrees(cmath.phase(cvals[0])),
-                    "phase_deg_last": math.degrees(cmath.phase(cvals[-1])),
+                    "mag_first": _json_safe_float(mags[0]),
+                    "mag_last": _json_safe_float(mags[-1]),
+                    "mag_db_min": _safe_db20(mag_min) if mag_min is not None else None,
+                    "mag_db_max": _safe_db20(mag_max) if mag_max is not None else None,
+                    "phase_deg_first": _json_safe_float(ph_first),
+                    "phase_deg_last": _json_safe_float(ph_last),
                 }
         else:
             fvals = [float(v) for v in col]
-            n = len(fvals)
-            mean_v = sum(fvals) / n
-            rms_v = math.sqrt(sum(v * v for v in fvals) / n)
+            finite_vals = [x for x in fvals if math.isfinite(x)]
+            if finite_vals:
+                n = len(finite_vals)
+                mean_v = sum(finite_vals) / n
+                rms_v = math.sqrt(sum(v * v for v in finite_vals) / n)
+                min_v: float | None = min(finite_vals)
+                max_v: float | None = max(finite_vals)
+            else:
+                mean_v = math.nan
+                rms_v = math.nan
+                min_v = None
+                max_v = None
             stats[var.column_key] = {
-                "min": min(fvals),
-                "max": max(fvals),
-                "mean": mean_v,
-                "rms": rms_v,
-                "first": fvals[0],
-                "last": fvals[-1],
+                "min": min_v,
+                "max": max_v,
+                "mean": _json_safe_float(mean_v),
+                "rms": _json_safe_float(rms_v),
+                "first": _json_safe_float(fvals[0]),
+                "last": _json_safe_float(fvals[-1]),
             }
     return stats
 

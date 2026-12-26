@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -222,6 +223,20 @@ TOOLS: list[dict[str, Any]] = [
 ]
 
 
+_TOOL_ALLOWED_ARGS: dict[str, set[str]] = {
+    t["name"]: set(t["inputSchema"].get("properties", {}).keys()) for t in TOOLS
+}
+_DOT_ANALYSIS_RE = re.compile(r"^\.(tran|ac|dc|op|noise|tf|sens|pz|disto)\b", re.IGNORECASE)
+
+
+def _normalize_analysis_cmd(cmd: str) -> str:
+    """Strip an accidental leading SPICE dot on Nutmeg analysis commands (e.g. '.ac' -> 'ac')."""
+    stripped = cmd.strip()
+    if _DOT_ANALYSIS_RE.match(stripped):
+        return stripped[1:]
+    return stripped
+
+
 class MultisimMcpServer:
     """MCP JSON-RPC 2.0 stdio server bridging clients to NI Multisim."""
 
@@ -240,6 +255,13 @@ class MultisimMcpServer:
     def handle_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(args, dict):
             raise ValueError("Tool arguments must be a JSON object.")
+        if name not in _TOOL_ALLOWED_ARGS:
+            raise ValueError(f"Unknown tool: {name}")
+        extra_keys = sorted(set(args.keys()) - _TOOL_ALLOWED_ARGS[name])
+        if extra_keys:
+            raise ValueError(
+                f"Unexpected argument(s) for {name!r}: {', '.join(extra_keys)}"
+            )
 
         if name == "multisim_status":
             return self.worker.call("status")
@@ -330,7 +352,7 @@ class MultisimMcpServer:
         if not any(ln.strip().lower() == ".end" for ln in netlist_lines):
             raise ValueError("SPICE netlist must contain a '.end' directive.")
         netlist = "\n".join(netlist_lines).strip() + "\n"
-        analysis_cmd = raw_cmd.strip()
+        analysis_cmd = _normalize_analysis_cmd(raw_cmd)
 
         timeout_raw = args.get("timeout", 120.0)
         if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, (int, float)):
@@ -371,7 +393,9 @@ class MultisimMcpServer:
             "set filetype=ascii",
             f"write {raw_path}",
         ]
-        cmd_path.write_text("\n".join(cmd_lines) + "\n", encoding="utf-8")
+        cmd_text = "\n".join(cmd_lines) + "\n"
+        cmd_encoding = "mbcs" if (os.name == "nt" and not cmd_text.isascii()) else "utf-8"
+        cmd_path.write_text(cmd_text, encoding=cmd_encoding, errors="replace")
 
         sim_res = self.worker.call(
             "run_command_file",
@@ -380,6 +404,7 @@ class MultisimMcpServer:
                 "log_file": str(log_path),
                 "timeout": timeout,
             },
+            timeout=timeout + 30.0,
         )
 
         log_text = ""
@@ -441,18 +466,20 @@ class MultisimMcpServer:
                 "error": {"code": -32600, "message": "Invalid Request: expected JSON object."},
             }
 
-        msg_id = msg.get("id")
         method = msg.get("method")
         if not isinstance(method, str) or not method:
             return {
                 "jsonrpc": "2.0",
-                "id": msg_id,
+                "id": msg.get("id"),
                 "error": {"code": -32600, "message": "Invalid Request: missing method string."},
             }
 
-        # Notifications carry no id and expect no response per JSON-RPC 2.0 / MCP spec
-        if msg_id is None and method.startswith("notifications/"):
+        # Per JSON-RPC 2.0 Section 4.1, any message without an "id" member is a Notification
+        # and MUST NOT receive a response.
+        if "id" not in msg:
             return None
+
+        msg_id = msg.get("id")
 
         params = msg.get("params")
         if params is None:
@@ -497,7 +524,7 @@ class MultisimMcpServer:
                     "content": [
                         {
                             "type": "text",
-                            "text": json.dumps(payload, ensure_ascii=False, indent=2),
+                            "text": json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
                         }
                     ],
                     "isError": False,
@@ -552,5 +579,5 @@ class MultisimMcpServer:
             self.worker.close()
 
     def _send(self, obj: dict[str, Any]) -> None:
-        self._stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        self._stdout.write(json.dumps(obj, ensure_ascii=False, allow_nan=False) + "\n")
         self._stdout.flush()

@@ -134,6 +134,37 @@ Values:
         self.assertIsNone(stats["V(zero)"]["mag_db_min"])
         self.assertIsNone(stats["V(zero)"]["mag_db_max"])
 
+    def test_strip_spice3_variable_attributes_and_sanitize_non_finite_json(self) -> None:
+        import json
+
+        # Real NI Multisim 14.3 AC .raw emits "0 n1 frequency frequency grid=3"
+        # and SPICE3/ngspice can emit "1 v(out) voltage grid=3".
+        raw_text = """Title: Multisim AC Attrs + NaN
+Flags: complex
+No. Variables: 3
+No. Points: 2
+Variables:
+	0	n1	frequency	frequency grid=3
+	1	v(out)	voltage	grid=3
+	2	n3	voltage	V(div zero) grid=3 color=2
+Values:
+ 0	1.0e+01,0.0e+00
+	1.0e+00,0.0e+00
+	nan,0.0
+ 1	1.0e+02,0.0e+00
+	1.#QNAN,-1.#INF
+	5.0e-01,-5.0e-01
+"""
+        ds = parse_ascii_raw_text(raw_text)
+        self.assertEqual(ds.column_names, ["frequency", "v(out)", "V(div zero)"])
+        stats = summarize_dataset(ds)
+        # Must serialize cleanly with strict RFC 8259 allow_nan=False
+        serialized = json.dumps(stats, allow_nan=False)
+        self.assertIn('"frequency"', serialized)
+        self.assertIsNone(stats["v(out)"]["mag_last"])
+        self.assertIsNone(stats["V(div zero)"]["mag_first"])
+        self.assertAlmostEqual(stats["V(div zero)"]["mag_min"], math.hypot(0.5, -0.5), places=9)
+
     def test_error_cases(self) -> None:
         # Missing Values section
         with self.assertRaises(RawParseError):

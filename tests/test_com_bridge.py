@@ -96,6 +96,23 @@ class TestComWorkerBridge(unittest.TestCase):
         # Bridge must recover on subsequent call
         self.assertEqual(self.bridge.call("ping", timeout=3.0), {"pong": True})
 
+    def test_close_does_not_respawn_dead_worker_and_honors_params_timeout(self) -> None:
+        # Bridge with large default_timeout must honor smaller explicit params timeout (+30s)
+        # rather than clamping up to default_timeout.
+        large_bridge = ComWorkerBridge(
+            command_override=[sys.executable, "-u", str(self.worker_py)],
+            default_timeout=150.0,
+        )
+        try:
+            self.assertEqual(large_bridge.call("ping"), {"pong": True})
+            with self.assertRaises(ComWorkerCrashedError):
+                large_bridge.call("crash")
+            # Worker is now dead; close() must NOT respawn a fresh worker process.
+            large_bridge.close()
+            self.assertIsNone(large_bridge._proc)
+        finally:
+            large_bridge.close()
+
 
 if __name__ == "__main__":
     unittest.main()

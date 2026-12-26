@@ -129,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  COM Ready           : {report['ready_for_com']}")
             if "com_probe" in report:
                 print(f"  COM Live Probe      : {json.dumps(report['com_probe'], ensure_ascii=False)}")
-        return 0 if report["ready_for_com"] else 1
+        probe_ok = report.get("com_probe", {}).get("ok", True)
+        return 0 if (report["ready_for_com"] and probe_ok) else 1
 
     if cmd == "parse-raw":
         dataset = parse_ascii_raw(args.raw_file)

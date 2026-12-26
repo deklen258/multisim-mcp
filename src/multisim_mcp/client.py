@@ -9,6 +9,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,7 @@ class MultisimMcpClient:
         if server_name not in servers:
             raise KeyError(f"Server {server_name!r} not found in {config_path}")
         srv = servers[server_name]
-        cmd = [str(srv["command"]), *[str(a) for a in srv.get("args", [])]]
+        cmd = [str(srv["command"]), *[str(a) for a in (srv.get("args") or [])]]
         return cls(command=cmd, env=srv.get("env") or {}, timeout=timeout)
 
     def __enter__(self) -> "MultisimMcpClient":
@@ -111,16 +112,20 @@ class MultisimMcpClient:
             daemon=True,
         ).start()
 
-        init_res = self._request(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": self.client_name, "version": self.client_version},
-            },
-        )
-        self._notify("notifications/initialized", {})
-        return init_res
+        try:
+            init_res = self._request(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": self.client_name, "version": self.client_version},
+                },
+            )
+            self._notify("notifications/initialized", {})
+            return init_res
+        except Exception:
+            self.close()
+            raise
 
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         if self._proc is None or self._proc.stdin is None:
@@ -140,9 +145,16 @@ class MultisimMcpClient:
         self._proc.stdin.flush()
 
         wait_s = float(timeout) if timeout is not None else self.timeout
+        deadline = time.monotonic() + wait_s
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                err_tail = "\n".join(self._stderr_lines)
+                raise TimeoutError(
+                    f"MCP server timed out after {wait_s:.1f}s waiting for {method!r}.\nstderr:\n{err_tail}"
+                )
             try:
-                kind, item = self._resp_queue.get(timeout=wait_s)
+                kind, item = self._resp_queue.get(timeout=remaining)
             except queue.Empty as exc:
                 err_tail = "\n".join(self._stderr_lines)
                 raise TimeoutError(
