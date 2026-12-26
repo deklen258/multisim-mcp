@@ -3,8 +3,9 @@
 # safely drive the 32-bit MultisimInterface.MultisimApp COM object.
 
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.Encoding]::UTF8
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[Console]::InputEncoding = $utf8NoBom
+[Console]::OutputEncoding = $utf8NoBom
 
 $script:App = $null
 $script:Circuit = $null

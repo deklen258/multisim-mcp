@@ -167,11 +167,12 @@ Values:
 
         # Verify MSVC -1.#IND00e+000 real dataset also parses cleanly without NaN JSON leaks
         msvc_real = (
-            "Title: MSVC Real\nFlags: real\nNo. Variables: 2\nNo. Points: 2\n"
+            "\ufeffTitle: MSVC Real\nFlags: real\nNo. Variables: 2\nNo. Points: 2\n"
             "Variables:\n\t0\ttime\ttime\n\t1\tv(out)\tvoltage\n"
             "Values:\n 0\t0.0\n\t-1.#IND00e+000\n 1\t1.0\n\t1.#INF00e+000\n"
         )
         ds_real = parse_ascii_raw_text(msvc_real)
+        self.assertEqual(ds_real.title, "MSVC Real")
         real_stats = summarize_dataset(ds_real)
         json.dumps(real_stats, allow_nan=False)
         self.assertIsNone(real_stats["v(out)"]["mean"])

@@ -20,8 +20,10 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 class MockComWorker:
     """In-memory COM worker stub simulating Multisim responses."""
 
-    def __init__(self, raw_fixture: Path) -> None:
+    def __init__(self, raw_fixture: Path, log_text: str = "XSPICE run completed cleanly.\n", raw_override_text: str | None = None) -> None:
         self.raw_fixture = raw_fixture
+        self.log_text = log_text
+        self.raw_override_text = raw_override_text
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.closed = False
 
@@ -69,8 +71,11 @@ class MockComWorker:
             cmd_text = Path(p["command_file"]).read_text(encoding="utf-8")
             raw_line = [ln for ln in cmd_text.splitlines() if ln.startswith("write ")][0]
             raw_dest = Path(raw_line[len("write ") :].strip())
-            shutil.copy2(self.raw_fixture, raw_dest)
-            Path(p["log_file"]).write_text("XSPICE run completed cleanly.\n", encoding="utf-8")
+            if self.raw_override_text is not None:
+                raw_dest.write_text(self.raw_override_text, encoding="utf-8")
+            else:
+                shutil.copy2(self.raw_fixture, raw_dest)
+            Path(p["log_file"]).write_text(self.log_text, encoding="utf-8")
             return {
                 "state": 0,
                 "timed_out": False,
@@ -197,6 +202,11 @@ class TestServerProtocol(unittest.TestCase):
                     "multisim_parse_raw",
                     {"raw_path": str(FIXTURES / "sample_tran.raw"), "output_csv": True},
                 )
+            with self.assertRaisesRegex(ValueError, "complex_csv_format"):
+                server.handle_tool_call(
+                    "multisim_parse_raw",
+                    {"raw_path": str(FIXTURES / "sample_ac_complex.raw"), "complex_csv_format": "bogus"},
+                )
             with self.assertRaisesRegex(ValueError, "output_raw"):
                 server.handle_tool_call(
                     "multisim_run_spice",
@@ -238,6 +248,39 @@ class TestServerProtocol(unittest.TestCase):
             # Disconnect
             disc = server.handle_tool_call("multisim_disconnect", {})
             self.assertFalse(disc["connected"])
+
+            # XSPICE Error: lines in run.log must fail cleanly even if Multisim wrote a dummy .raw
+            err_worker = MockComWorker(
+                FIXTURES / "sample_dc.raw",
+                log_text="Error: Element 'r1': Unknown variable 'notanumber' used in expression\n",
+            )
+            err_server = MultisimMcpServer(worker=err_worker, workdir=td_path / "work_err")
+            with self.assertRaisesRegex(RuntimeError, "Unknown variable 'notanumber'"):
+                err_server.handle_tool_call(
+                    "multisim_run_spice",
+                    {
+                        "case_name": "broken_net",
+                        "netlist": "* bad\nR1 n1 0 NOTANUMBER\n.end",
+                        "analysis_cmd": "op",
+                    },
+                )
+
+            # Unparseable header-only raw file must surface the Multisim run.log diagnostic
+            hdr_worker = MockComWorker(
+                FIXTURES / "sample_dc.raw",
+                log_text="Command:>bad_cmd\nbad_cmd: failed cleanly\n",
+                raw_override_text="Title: Constant values\nDate: Sat Aug 16 10:55:15 PDT 1986\n",
+            )
+            hdr_server = MultisimMcpServer(worker=hdr_worker, workdir=td_path / "work_hdr")
+            with self.assertRaisesRegex(RuntimeError, "bad_cmd: failed cleanly"):
+                hdr_server.handle_tool_call(
+                    "multisim_run_spice",
+                    {
+                        "case_name": "bad_cmd",
+                        "netlist": "* ok\nR1 1 0 1k\n.end",
+                        "analysis_cmd": "bad_cmd",
+                    },
+                )
 
     def test_real_subprocess_client_server_roundtrip_offline_tool(self) -> None:
         """Spawn the real MCP server subprocess and invoke offline multisim_parse_raw over stdio."""

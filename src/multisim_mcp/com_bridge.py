@@ -90,7 +90,7 @@ class ComWorkerBridge:
         assert proc.stdout is not None
         try:
             for raw_line in proc.stdout:
-                line = raw_line.strip()
+                line = raw_line.lstrip("\ufeff").strip()
                 if not line or not line.startswith("{"):
                     continue
                 try:

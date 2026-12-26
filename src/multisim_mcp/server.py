@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol, TextIO
 
 from .com_bridge import ComWorkerBridge
-from .raw_parser import parse_ascii_raw, summarize_dataset, write_csv
+from .raw_parser import RawParseError, parse_ascii_raw, summarize_dataset, write_csv
 
 SERVER_NAME = "multisim-mcp"
 SERVER_VERSION = "0.1.0"
@@ -227,6 +227,23 @@ _TOOL_ALLOWED_ARGS: dict[str, set[str]] = {
     t["name"]: set(t["inputSchema"].get("properties", {}).keys()) for t in TOOLS
 }
 _DOT_ANALYSIS_RE = re.compile(r"^\.(tran|ac|dc|op|noise|tf|sens|pz|disto)\b", re.IGNORECASE)
+_END_DIRECTIVE_RE = re.compile(r"^\.end(?:\s|$)", re.IGNORECASE)
+_XSPICE_ERROR_RE = re.compile(
+    r"^\s*(?:Error:\s*.*|.*no such command available in XSPICE.*|.*run simulation\(s\) aborted.*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_VALID_COMPLEX_FORMATS = frozenset({"re_im_mag_phase", "mag_phase", "re_im"})
+
+
+def _validate_complex_format(raw_val: Any) -> str:
+    if raw_val is None:
+        return "re_im_mag_phase"
+    if not isinstance(raw_val, str) or raw_val not in _VALID_COMPLEX_FORMATS:
+        raise ValueError(
+            f"Unsupported 'complex_csv_format': {raw_val!r}. "
+            "Expected 're_im_mag_phase', 'mag_phase', or 're_im'."
+        )
+    return raw_val
 
 
 def _opt_nonempty_str(args: dict[str, Any], key: str) -> str | None:
@@ -320,7 +337,8 @@ class MultisimMcpServer:
             raw_path = args.get("raw_path")
             if not isinstance(raw_path, str) or not raw_path.strip():
                 raise ValueError("'raw_path' must be a non-empty string.")
-            complex_fmt = str(args.get("complex_csv_format", "re_im_mag_phase"))
+            complex_fmt = _validate_complex_format(args.get("complex_csv_format"))
+            output_csv = _opt_nonempty_str(args, "output_csv")
             dataset = parse_ascii_raw(raw_path)
             payload: dict[str, Any] = {
                 "raw_path": os.path.abspath(raw_path),
@@ -334,7 +352,6 @@ class MultisimMcpServer:
                 "variables": dataset.column_names,
                 "stats": summarize_dataset(dataset),
             }
-            output_csv = _opt_nonempty_str(args, "output_csv")
             if output_csv is not None:
                 csv_out = write_csv(dataset, output_csv, complex_format=complex_fmt)
                 payload["csv_path"] = str(csv_out)
@@ -359,7 +376,7 @@ class MultisimMcpServer:
             raise ValueError("'analysis_cmd' must be a single line without embedded newlines.")
 
         netlist_lines = [ln.rstrip() for ln in raw_netlist.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-        if not any(ln.strip().lower() == ".end" for ln in netlist_lines):
+        if not any(_END_DIRECTIVE_RE.match(ln.strip()) for ln in netlist_lines):
             raise ValueError("SPICE netlist must contain a '.end' directive.")
         netlist = "\n".join(netlist_lines).strip() + "\n"
         analysis_cmd = _normalize_analysis_cmd(raw_cmd)
@@ -371,12 +388,7 @@ class MultisimMcpServer:
         if not math.isfinite(timeout) or timeout <= 0.0:
             raise ValueError("'timeout' must be a positive finite number.")
 
-        complex_fmt = str(args.get("complex_csv_format", "re_im_mag_phase"))
-        if complex_fmt not in {"re_im_mag_phase", "mag_phase", "re_im"}:
-            raise ValueError(
-                f"Unsupported 'complex_csv_format': {complex_fmt!r}. "
-                "Expected 're_im_mag_phase', 'mag_phase', or 're_im'."
-            )
+        complex_fmt = _validate_complex_format(args.get("complex_csv_format"))
 
         output_csv = _opt_nonempty_str(args, "output_csv")
         output_cir = _opt_nonempty_str(args, "output_cir")
@@ -442,12 +454,25 @@ class MultisimMcpServer:
                 f"last_error={sim_res.get('last_error')}\nLOG:\n{log_text[-2000:]}"
             )
 
+        xspice_errors = list(dict.fromkeys(m.strip() for m in _XSPICE_ERROR_RE.findall(log_text) if m.strip()))
+        if xspice_errors:
+            raise RuntimeError(
+                f"Multisim XSPICE reported error(s) for {case_name}: "
+                f"{'; '.join(xspice_errors)}\nLOG:\n{log_text[-2000:]}"
+            )
+
         if output_raw is not None:
             dst = Path(output_raw).resolve()
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(raw_path, dst)
 
-        dataset = parse_ascii_raw(raw_path)
+        try:
+            dataset = parse_ascii_raw(raw_path)
+        except RawParseError as exc:
+            raise RuntimeError(
+                f"Multisim produced an unparseable raw file for {case_name} ({exc}). "
+                f"last_error={sim_res.get('last_error')}\nLOG:\n{log_text[-2000:]}"
+            ) from exc
         csv_dest = Path(output_csv) if output_csv is not None else (work_dir / f"{case_name}.csv")
         csv_written = write_csv(dataset, csv_dest, complex_format=complex_fmt)
 

@@ -99,7 +99,7 @@ def _parse_scalar_token(token: str, expect_complex: bool) -> float | complex:
 
 def parse_ascii_raw_text(text: str, source: str = "<string>") -> RawDataset:
     """Parse ASCII SPICE3/Nutmeg ``.raw`` text into a :class:`RawDataset`."""
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
 
     header: dict[str, str] = {}
     raw_vars: list[tuple[int, str, str, str]] = []
