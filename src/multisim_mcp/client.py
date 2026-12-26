@@ -88,6 +88,7 @@ class MultisimMcpClient:
 
     def start(self) -> dict[str, Any]:
         """Launch the MCP server subprocess and perform the initialize handshake."""
+        self.close()
         self._resp_queue = queue.Queue()
         self._stderr_lines = collections.deque(maxlen=200)
         self._proc = subprocess.Popen(
@@ -131,7 +132,8 @@ class MultisimMcpClient:
         if self._proc is None or self._proc.stdin is None:
             raise RuntimeError("MCP client is not started.")
         self._proc.stdin.write(
-            json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, ensure_ascii=False) + "\n"
+            json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, ensure_ascii=False, allow_nan=False)
+            + "\n"
         )
         self._proc.stdin.flush()
 
@@ -141,7 +143,7 @@ class MultisimMcpClient:
         self._id += 1
         req_id = self._id
         msg = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
-        self._proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        self._proc.stdin.write(json.dumps(msg, ensure_ascii=False, allow_nan=False) + "\n")
         self._proc.stdin.flush()
 
         wait_s = float(timeout) if timeout is not None else self.timeout

@@ -77,11 +77,13 @@ def _strip_spice_var_attrs(tokens: list[str]) -> list[str]:
 def _parse_real_number(token: str) -> float:
     s = token.strip()
     low = s.lower()
-    if low in ("1.#qnan", "-1.#qnan", "1.#ind", "-1.#ind", "-1.#ind00", "nan", "+nan", "-nan"):
+    if low in ("nan", "+nan", "-nan") or "#qnan" in low or "#snan" in low or "#ind" in low:
         return math.nan
-    if low in ("1.#inf", "+1.#inf", "inf", "+inf", "infinity", "+infinity"):
+    if "#inf" in low:
+        return -math.inf if low.startswith("-") else math.inf
+    if low in ("inf", "+inf", "infinity", "+infinity"):
         return math.inf
-    if low in ("-1.#inf", "-inf", "-infinity"):
+    if low in ("-inf", "-infinity"):
         return -math.inf
     return float(s)
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .com_bridge import ComWorkerBridge, DEFAULT_PS32_EXE, DEFAULT_WORKER_SCRIPT
-from .raw_parser import parse_ascii_raw, summarize_dataset, write_csv
+from .raw_parser import RawParseError, parse_ascii_raw, summarize_dataset, write_csv
 from .server import MultisimMcpServer, SERVER_VERSION, _is_ascii_no_spaces, resolve_default_workdir
 
 
@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "doctor":
         report = run_doctor(probe_com=args.probe_com, workdir=args.workdir)
         if args.as_json:
-            print(json.dumps(report, ensure_ascii=False, indent=2))
+            print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
         else:
             print(f"multisim-mcp {report['version']} environment diagnostics")
             print(f"  Platform            : {report['platform']} (Python {report['python_version']}, {report['python_bits']}-bit)")
@@ -133,22 +133,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if (report["ready_for_com"] and probe_ok) else 1
 
     if cmd == "parse-raw":
-        dataset = parse_ascii_raw(args.raw_file)
-        summary: dict[str, Any] = {
-            "title": dataset.title,
-            "plotname": dataset.plotname,
-            "flags": dataset.flags,
-            "is_complex": dataset.is_complex,
-            "n_variables": dataset.n_variables,
-            "n_points": dataset.n_points,
-            "variables": dataset.column_names,
-            "stats": summarize_dataset(dataset),
-        }
-        if args.output_csv:
-            csv_path = write_csv(dataset, args.output_csv, complex_format=args.complex_format)
-            summary["csv_path"] = str(csv_path)
+        try:
+            dataset = parse_ascii_raw(args.raw_file)
+            summary: dict[str, Any] = {
+                "title": dataset.title,
+                "plotname": dataset.plotname,
+                "flags": dataset.flags,
+                "is_complex": dataset.is_complex,
+                "n_variables": dataset.n_variables,
+                "n_points": dataset.n_points,
+                "variables": dataset.column_names,
+                "stats": summarize_dataset(dataset),
+            }
+            if args.output_csv:
+                csv_path = write_csv(dataset, args.output_csv, complex_format=args.complex_format)
+                summary["csv_path"] = str(csv_path)
+        except (FileNotFoundError, RawParseError, ValueError, OSError) as exc:
+            print(f"Failed to parse raw file: {exc}", file=sys.stderr)
+            return 2
         if args.as_json:
-            print(json.dumps(summary, ensure_ascii=False, indent=2))
+            print(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False))
         else:
             print(f"Title     : {summary['title']}")
             print(f"Plotname  : {summary['plotname']} ({'complex' if summary['is_complex'] else 'real'})")

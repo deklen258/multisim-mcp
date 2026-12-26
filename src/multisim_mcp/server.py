@@ -229,6 +229,15 @@ _TOOL_ALLOWED_ARGS: dict[str, set[str]] = {
 _DOT_ANALYSIS_RE = re.compile(r"^\.(tran|ac|dc|op|noise|tf|sens|pz|disto)\b", re.IGNORECASE)
 
 
+def _opt_nonempty_str(args: dict[str, Any], key: str) -> str | None:
+    val = args.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, str) or not val.strip():
+        raise ValueError(f"{key!r} must be a non-empty string when provided.")
+    return val.strip()
+
+
 def _normalize_analysis_cmd(cmd: str) -> str:
     """Strip an accidental leading SPICE dot on Nutmeg analysis commands (e.g. '.ac' -> 'ac')."""
     stripped = cmd.strip()
@@ -325,8 +334,9 @@ class MultisimMcpServer:
                 "variables": dataset.column_names,
                 "stats": summarize_dataset(dataset),
             }
-            if args.get("output_csv"):
-                csv_out = write_csv(dataset, str(args["output_csv"]), complex_format=complex_fmt)
+            output_csv = _opt_nonempty_str(args, "output_csv")
+            if output_csv is not None:
+                csv_out = write_csv(dataset, output_csv, complex_format=complex_fmt)
                 payload["csv_path"] = str(csv_out)
             return payload
 
@@ -367,6 +377,11 @@ class MultisimMcpServer:
                 f"Unsupported 'complex_csv_format': {complex_fmt!r}. "
                 "Expected 're_im_mag_phase', 'mag_phase', or 're_im'."
             )
+
+        output_csv = _opt_nonempty_str(args, "output_csv")
+        output_cir = _opt_nonempty_str(args, "output_cir")
+        output_log = _opt_nonempty_str(args, "output_log")
+        output_raw = _opt_nonempty_str(args, "output_raw")
 
         case_name = sanitize_case_name(raw_case)
         run_id = f"{case_name}_{uuid.uuid4().hex[:8]}"
@@ -411,12 +426,12 @@ class MultisimMcpServer:
         if log_path.is_file():
             log_text = log_path.read_text(encoding="utf-8", errors="replace")
 
-        if args.get("output_cir"):
-            dst = Path(str(args["output_cir"])).resolve()
+        if output_cir is not None:
+            dst = Path(output_cir).resolve()
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(cir_path, dst)
-        if args.get("output_log") and log_path.is_file():
-            dst = Path(str(args["output_log"])).resolve()
+        if output_log is not None and log_path.is_file():
+            dst = Path(output_log).resolve()
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(log_path, dst)
 
@@ -427,13 +442,13 @@ class MultisimMcpServer:
                 f"last_error={sim_res.get('last_error')}\nLOG:\n{log_text[-2000:]}"
             )
 
-        if args.get("output_raw"):
-            dst = Path(str(args["output_raw"])).resolve()
+        if output_raw is not None:
+            dst = Path(output_raw).resolve()
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(raw_path, dst)
 
         dataset = parse_ascii_raw(raw_path)
-        csv_dest = Path(str(args["output_csv"])) if args.get("output_csv") else (work_dir / f"{case_name}.csv")
+        csv_dest = Path(output_csv) if output_csv is not None else (work_dir / f"{case_name}.csv")
         csv_written = write_csv(dataset, csv_dest, complex_format=complex_fmt)
 
         response: dict[str, Any] = {

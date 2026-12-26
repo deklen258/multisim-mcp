@@ -6,7 +6,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from multisim_mcp.cli import main, run_doctor
@@ -74,6 +74,13 @@ class TestCli(unittest.TestCase):
             self.assertTrue(payload["is_complex"])
             self.assertEqual(payload["n_points"], 3)
             self.assertTrue(csv_path.is_file())
+
+            # Missing raw file must exit cleanly with code 2 (not uncaught traceback)
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc_missing = main(["parse-raw", str(Path(td) / "does_not_exist.raw")])
+            self.assertEqual(rc_missing, 2)
+            self.assertIn("Failed to parse raw file", err_buf.getvalue())
 
 
 if __name__ == "__main__":

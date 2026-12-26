@@ -192,6 +192,21 @@ class TestServerProtocol(unittest.TestCase):
                         "analysis_cmd": "op\nshell whoami",
                     },
                 )
+            with self.assertRaisesRegex(ValueError, "output_csv"):
+                server.handle_tool_call(
+                    "multisim_parse_raw",
+                    {"raw_path": str(FIXTURES / "sample_tran.raw"), "output_csv": True},
+                )
+            with self.assertRaisesRegex(ValueError, "output_raw"):
+                server.handle_tool_call(
+                    "multisim_run_spice",
+                    {
+                        "case_name": "bad_path_type",
+                        "netlist": "* ok\nR1 1 0 1k\n.end",
+                        "analysis_cmd": "op",
+                        "output_raw": 12345,
+                    },
+                )
 
             # Full run_spice (complex AC) with leading-dot command normalization & optional artifacts
             out_csv = td_path / "out" / "ac.csv"

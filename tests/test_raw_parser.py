@@ -152,7 +152,7 @@ Values:
 	1.0e+00,0.0e+00
 	nan,0.0
  1	1.0e+02,0.0e+00
-	1.#QNAN,-1.#INF
+	1.#QNAN00e+000,-1.#INF00e+000
 	5.0e-01,-5.0e-01
 """
         ds = parse_ascii_raw_text(raw_text)
@@ -164,6 +164,17 @@ Values:
         self.assertIsNone(stats["v(out)"]["mag_last"])
         self.assertIsNone(stats["V(div zero)"]["mag_first"])
         self.assertAlmostEqual(stats["V(div zero)"]["mag_min"], math.hypot(0.5, -0.5), places=9)
+
+        # Verify MSVC -1.#IND00e+000 real dataset also parses cleanly without NaN JSON leaks
+        msvc_real = (
+            "Title: MSVC Real\nFlags: real\nNo. Variables: 2\nNo. Points: 2\n"
+            "Variables:\n\t0\ttime\ttime\n\t1\tv(out)\tvoltage\n"
+            "Values:\n 0\t0.0\n\t-1.#IND00e+000\n 1\t1.0\n\t1.#INF00e+000\n"
+        )
+        ds_real = parse_ascii_raw_text(msvc_real)
+        real_stats = summarize_dataset(ds_real)
+        json.dumps(real_stats, allow_nan=False)
+        self.assertIsNone(real_stats["v(out)"]["mean"])
 
     def test_error_cases(self) -> None:
         # Missing Values section
